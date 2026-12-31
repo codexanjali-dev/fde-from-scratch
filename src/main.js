@@ -120,6 +120,7 @@ const state = {
   qSearch: '',
   qCat: 'All',
   qLevel: 'all',
+  qNotPracticed: false,
   diagrams: {}                               // { diagramName: selected value }
 };
 
@@ -1372,11 +1373,13 @@ function viewQuestions(_, params, fromNavigation) {
     state.qCat = cats.includes(c) ? c : 'All';
     state.qLevel = 'all';
     state.qSearch = '';
+    state.qNotPracticed = false;
   }
   // A link to one question, such as from a drill, shows only that card and opens it.
   const linked = fromNavigation && questionBank.find((q) => q.id === params.get('q'));
   if (linked) {
     state.qSearch = linked.title;
+    state.qNotPracticed = false;
   }
   const list = filteredQuestions();
 
@@ -1392,6 +1395,7 @@ function viewQuestions(_, params, fromNavigation) {
         </div>
         <div class="filters" role="group" aria-label="Filter by level">
           ${['all', ...QUESTION_LEVELS].map((l, i) => `<button class="filter" type="button" data-action="q-level" data-level="${esc(l)}" aria-pressed="${state.qLevel === l}" data-key="ql-${i}">${l === 'all' ? 'Any level' : esc(l)}</button>`).join('')}
+          <button class="filter" type="button" data-action="q-not-practiced" aria-pressed="${state.qNotPracticed}" data-key="q-not-practiced">Not practiced</button>
         </div>
         <p class="muted" id="qStatus" role="status">${esc(resultStatus(list.length, 'question'))}</p>
       </div>
@@ -1413,6 +1417,7 @@ function filteredQuestions() {
     .filter((q) =>
       (state.qCat === 'All' || q.category === state.qCat) &&
       levelMatches(q.level, state.qLevel) &&
+      (!state.qNotPracticed || !state.practiced[q.id]) &&
       matches(`${q.title} ${q.prompt} ${q.company} ${q.category} ${q.modelAnswer || ''} ${q.redFlags || ''} ${q.followUp || ''}`))
     .sort((a, b) => {
       const aMatch = matches(`${a.title} ${a.prompt}`);
@@ -2029,12 +2034,20 @@ const ACTIONS = {
   'toggle-studied'(el) { flag('studied', 'fde_studied', el.dataset.id, XP.studied, 'Case studied'); rerender(); },
   'toggle-practiced'(el) {
     const id = el.dataset.id;
+    const before = [...app.querySelectorAll('#qList details')].map((d) => d.dataset.qid);
     flag('practiced', 'fde_practiced', id, XP.practiced, 'Question practiced');
     const reopen = keepOpen(app);
-    document.getElementById('qList').innerHTML = questionListHtml();
+    const list = filteredQuestions();
+    document.getElementById('qList').innerHTML = questionListHtml(list);
     reopen();
+    updateResultStatus('qStatus', list.length, 'question');
     renderChrome(parseHash().path);
-    app.querySelector(`details[data-qid="${id}"] [data-action="toggle-practiced"]`)?.focus({ preventScroll: true });
+    const after = [...app.querySelectorAll('#qList details')].map((d) => d.dataset.qid);
+    const stillThere = after.includes(id);
+    const next = stillThere ? id : after[before.indexOf(id)];
+    (next
+      ? app.querySelector(stillThere ? `details[data-qid="${id}"] [data-action="toggle-practiced"]` : `details[data-qid="${next}"] summary`)
+      : document.getElementById('qSearch'))?.focus({ preventScroll: true });
   },
   'q-cat'(el) {
     state.qCat = el.dataset.cat;
@@ -2047,6 +2060,11 @@ const ACTIONS = {
     state.qLevel = el.dataset.level;
     app.querySelectorAll('[data-action="q-level"]').forEach((button) =>
       button.setAttribute('aria-pressed', String(button.dataset.level === state.qLevel)));
+    updateQuestionResults();
+  },
+  'q-not-practiced'(el) {
+    state.qNotPracticed = !state.qNotPracticed;
+    el.setAttribute('aria-pressed', String(state.qNotPracticed));
     updateQuestionResults();
   },
   'lib-topic'(el) {

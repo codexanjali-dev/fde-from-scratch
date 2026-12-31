@@ -1,5 +1,6 @@
 import { test, expect, seedProgress } from './fixtures.js';
 import { diagnosticQuestions } from '../../src/data/diagnostic.js';
+import { questionBank } from '../../src/data/questionBank.js';
 
 test.beforeEach(async ({ page }) => {
   await seedProgress(page, { fde_role: 'mid', fde_onboarded: true });
@@ -193,6 +194,66 @@ test.describe('question bank', () => {
     await page.locator('.q-card summary').first().click();
     await page.locator('[data-action="toggle-practiced"]').first().click();
     await expect(page.locator('.q-card').first()).toHaveAttribute('open', '');
+  });
+
+  test('the not practiced filter combines with category, level and search', async ({ page }) => {
+    await page.goto('#/labs/questions');
+    const filter = page.getByRole('button', { name: 'Not practiced' });
+    const cards = page.locator('.q-card');
+    const total = questionBank.length;
+    const first = cards.first();
+    const firstId = await first.getAttribute('data-qid');
+    await first.locator('summary').click();
+    await first.locator('[data-action="toggle-practiced"]').click();
+    await filter.click();
+    await expect(filter).toHaveAttribute('aria-pressed', 'true');
+    await expect(cards).toHaveCount(total - 1);
+    await expect(page.locator('#qStatus')).toHaveText(`${total - 1} questions`);
+    await expect(page.locator(`details[data-qid="${firstId}"]`)).toHaveCount(0);
+
+    const levels = page.getByRole('group', { name: 'Filter by level' });
+    await levels.getByRole('button', { name: 'Entry / Mid' }).click();
+    const entry = questionBank.filter((q) => q.id !== firstId && (q.level === 'Entry / Mid' || q.level === 'All Levels'));
+    await expect(cards).toHaveCount(entry.length);
+
+    await levels.getByRole('button', { name: 'Any level' }).click();
+    await page.getByRole('button', { name: 'The Decomp', exact: true }).click();
+    const decomp = questionBank.filter((q) => q.id !== firstId && q.category === 'The Decomp');
+    await expect(cards).toHaveCount(decomp.length);
+
+    await page.fill('#qSearch', 'spark');
+    await expect(page.locator('.q-card .chip-accent')).toHaveCount(0);
+
+    await page.goto(`#/labs/questions?c=${encodeURIComponent('Enterprise AI & LLMs')}`);
+    await expect(filter).toHaveAttribute('aria-pressed', 'false');
+    await filter.click();
+    const linkedId = questionBank.find((q) => q.category === 'Enterprise AI & LLMs' && q.id !== firstId).id;
+    await page.goto(`#/labs/questions?q=${linkedId}`);
+    await expect(filter).toHaveAttribute('aria-pressed', 'false');
+    await expect(page.locator(`details[data-qid="${linkedId}"]`)).toHaveAttribute('open', '');
+  });
+
+  test('marking a card practiced under the filter updates the count and keeps focus nearby', async ({ page }) => {
+    await page.goto('#/labs/questions');
+    const filter = page.getByRole('button', { name: 'Not practiced' });
+    const cards = page.locator('.q-card');
+    const total = questionBank.length;
+    await filter.click();
+    await expect(cards).toHaveCount(total);
+    const nextId = await cards.nth(2).getAttribute('data-qid');
+    await cards.nth(1).locator('summary').click();
+    await cards.nth(1).locator('[data-action="toggle-practiced"]').click();
+    await expect(cards).toHaveCount(total - 1);
+    await expect(page.locator('#qStatus')).toHaveText(`${total - 1} questions`);
+    await expect(page.locator(`details[data-qid="${nextId}"] summary`)).toBeFocused();
+
+    await page.fill('#qSearch', 'rate limiter');
+    await expect(cards).toHaveCount(1);
+    await cards.first().locator('summary').click();
+    await cards.first().locator('[data-action="toggle-practiced"]').click();
+    await expect(cards).toHaveCount(0);
+    await expect(page.locator('#qStatus')).toHaveText('No questions match');
+    await expect(page.getByRole('searchbox', { name: 'Search questions' })).toBeFocused();
   });
 });
 
